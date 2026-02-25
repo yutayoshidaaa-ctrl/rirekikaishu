@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>履歴作成アシスタント 最終版</title>
+    <style>
+        :root { --primary: #0056b3; --success: #28a745; --ai-color: #6200ee; --bg: #f8f9fa; }
+        body { font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif; background-color: var(--bg); padding: 20px; line-height: 1.6; }
+        .container { max-width: 1100px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        h2 { color: var(--primary); border-bottom: 2px solid var(--primary); padding-bottom: 10px; margin-top: 0; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 25px; flex-wrap: wrap; }
+        .tab-btn { padding: 12px 20px; cursor: pointer; border: 1px solid #ddd; background: #fff; border-radius: 6px; transition: 0.3s; font-weight: bold; }
+        .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+        .grid-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .form-group { display: flex; flex-direction: column; }
+        .full-width { grid-column: 1 / -1; }
+        .section-title { grid-column: 1 / -1; background: #f0f4f8; padding: 5px 10px; font-weight: bold; border-left: 4px solid var(--primary); margin-top: 10px; font-size: 0.9em; }
+        label { font-size: 0.85em; font-weight: bold; margin-bottom: 3px; color: #555; }
+        input, textarea, select { padding: 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; }
+        textarea { min-height: 80px; resize: vertical; }
+
+        /* AIボタン用スタイル */
+        .ai-container { grid-column: 1 / -1; margin: 10px 0; }
+        .ai-btn { background: var(--ai-color); color: white; border: none; padding: 10px; border-radius: 6px; cursor: pointer; width: 100%; font-weight: bold; transition: 0.3s; }
+        .ai-btn:hover { opacity: 0.8; }
+        .ai-btn:disabled { background: #ccc; cursor: not-allowed; }
+        .loading-spinner { display: none; font-size: 0.8em; color: var(--ai-color); margin-top: 5px; text-align: center; }
+
+        .output-container { margin-top: 30px; background: #2d3436; padding: 20px; border-radius: 8px; color: #dfe6e9; }
+        #output { white-space: pre-wrap; font-family: monospace; font-size: 13px; line-height: 1.5; background: #1e272e; padding: 15px; border-radius: 5px; border: 1px solid #3d4e5f; min-height: 200px; }
+        .copy-btn { margin-top: 15px; padding: 15px; background: var(--success); color: #fff; border: none; border-radius: 6px; cursor: pointer; width: 100%; font-size: 16px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>📋 履歴作成アシスタント 最終構成</h2>
+    <div class="tabs">
+        <button class="tab-btn active" onclick="renderForm('juden')">受電</button>
+        <button class="tab-btn" onclick="renderForm('kaden')">架電</button>
+        <button class="tab-btn" onclick="renderForm('cancel')">キャンセル</button>
+        <button class="tab-btn" onclick="renderForm('denki')">電気廃止</button>
+        <button class="tab-btn" onclick="renderForm('gas')">ガス廃止</button>
+    </div>
+
+    <div id="form-content" class="grid-form"></div>
+
+    <div id="ai-section" class="ai-container" style="display: none;">
+        <button class="ai-btn" id="ai-run-btn" onclick="runAI()">✨ 入力内容をAIで要約・整理する</button>
+        <div id="ai-loading" class="loading-spinner">AIが履歴を最適化しています...少々お待ちください。</div>
+    </div>
+
+    <div class="output-container">
+        <div id="output"></div>
+        <button class="copy-btn" onclick="copyToClipboard()">履歴をコピーする</button>
+    </div>
+</div>
+
+<script>
+    const API_KEY = "AIzaSyDFJJ0kYoVTOk001elvqJDdBAx6YjC2UGg";
+
+    const configs = {
+        juden: {
+            title: "",
+            ai: true,
+            fields: [
+                { id: "moushikomi", label: "〇申込書番号", type: "text" },
+                { id: "staff_name", label: "〇応対者氏名", type: "text" },
+                { id: "datetime", label: "○受電日時", type: "text", value: () => new Date().toLocaleString() },
+                { id: "tel", label: "○入電番号", type: "text" },
+                { id: "sender", label: "○入電者", type: "text" },
+                { id: "type", label: "○受架電", type: "text", value: "受電" },
+                { id: "window", label: "〇窓口名", type: "text", prefix: "【", suffix: "】" },
+                { id: "content", label: "【問合せ内容】", type: "textarea", full: true },
+                { id: "ans", label: "【回答】", type: "textarea", full: true },
+                { id: "iraisection", label: "【依頼・処理事項】", type: "fixed_label" },
+                { id: "req_manage", label: "依頼管理作成", type: "select", options: ["不要", "要"], prefix: "依頼管理作成：" },
+                { id: "req_status", label: "対応依頼", type: "select", options: ["不要", "要", "至急要"], prefix: "対応依頼：" },
+                { id: "flag", label: "※対応状況フラグ", type: "select", options: ["対応中", "折返し無"], prefix: "\n※対応状況フラグ：" }
+            ]
+        },
+        kaden: {
+            title: "",
+            ai: true,
+            fields: [
+                { id: "datetime", label: "○架電日時", type: "text", value: () => new Date().toLocaleString() },
+                { id: "staff_name", label: "〇応対者氏名", type: "text" },
+                { id: "tel", label: "○架電番号", type: "text" },
+                { id: "staff_rep", label: "○対応者", type: "text" },
+                { id: "type", label: "○受架電", type: "text", value: "架電" },
+                { id: "content", label: "【架電内容】", type: "textarea", full: true },
+                { id: "result", label: "【架電結果】", type: "textarea", full: true },
+                { id: "iraisection", label: "【依頼・処理事項】", type: "fixed_label" },
+                { id: "req_manage", label: "依頼管理作成", type: "select", options: ["不要", "要"], prefix: "依頼管理作成：" },
+                { id: "req_status", label: "対応依頼", type: "select", options: ["不要", "要", "至急要"], prefix: "対応依頼：" },
+                { id: "flag", label: "※対応状況フラグ", type: "select", options: ["対応中", "折返し無", "折返し完了"], prefix: "\n※対応状況フラグ：" }
+            ]
+        },
+        cancel: {
+            title: "【キャンセル】",
+            fields: [
+                { id: "sw_date", label: " ・スイッチング日", type: "text" },
+                { id: "title_mid", label: " 【キャンセル】", type: "fixed_label" },
+                { id: "tel", label: " ●入電番号", type: "text", suffix: "：今回電話頂いた番号" },
+                { id: "confirm", label: " ●本人確認(申込書番号,氏名,生年月日,住所 )", type: "text" },
+                { id: "rep", label: " ●代表者", type: "text" },
+                { id: "reason", label: " ●キャンセル理由", type: "text" },
+                { id: "range", label: " ●一部拠点キャンセル/全拠点キャンセル", type: "select", options: ["全拠点キャンセル", "一部拠点キャンセル"] },
+                { id: "point", label: " ●キャンセルする地点", type: "text", suffix: "：キャンセル対象の供給地点番号" },
+                { id: "other_no", label: " ●他申込番号", type: "select", options: ["無", "有"], suffix: "：有・無" },
+                { id: "other_no_val", label: " ※有の場合、該当申込番号", type: "text", prefix: "： →有の場合は対象申込番号記載" },
+                { id: "before", label: " ●切替前か？", type: "text" },
+                { id: "mis", label: " ●入違いでの書面発送", type: "text" },
+                { id: "notice", label: " ●通知", type: "select", options: ["FAX", "SMS", "郵送"], suffix: "：FAX/SMS/郵送" },
+                { id: "notice_dest", label: " ●通知先の電話番号/住所", type: "text", suffix: "：FAX/SMSであれば対象の番号、郵送であれば対象の住所" },
+                { id: "lead", label: " ●通知までのリードタイム", type: "text" }
+            ]
+        },
+        denki: {
+            title: "【電気廃止】",
+            fields: [
+                { id: "moushikomi", label: "●申込書番号", type: "text" },
+                { id: "addr", label: "●解約住所", type: "text" },
+                { id: "range", label: "●一部拠点廃止/全拠点廃止", type: "select", options: ["全拠点廃止", "一部拠点廃止"] },
+                { id: "point", label: "●廃止する地点", type: "text" },
+                { id: "hope_date", label: "●解約希望日", type: "text" },
+                { id: "stop_date", label: "●廃止日", type: "text", suffix: "\n(20●●/●/●まで利用する＝依頼管理と同一)" },
+                { id: "reason", label: "●廃止理由", type: "text" },
+                { id: "kaitai_base", label: "●解体あり/なし・立会あり/なし", type: "select", options: ["解体なし・立会なし", "解体あり・立会あり", "解体あり・立会なし", "解体なし・立会あり"], suffix: "（解体有の場合、原則、廃止翌日以降期日設定）" },
+                { id: "kaitai_time", label: "（解体ありの場合）●メーター撤去日時", type: "text", placeholder: "〇〇〇〇/〇/〇 〇時" },
+                { id: "kaitai_rep", label: "（解体あり、かつ、立会ありの場合）●立会担当/解体業者", type: "text", suffix: "：〇〇〇〇連絡先：〇〇〇〇" },
+                { id: "kaitai_yotei", label: "（解体あり、かつ、立会ありの場合）●立会予定日", type: "text", suffix: "：〇〇〇〇/〇/〇 〇時\n→解体有の場合は、解体日まで記載必須" },
+                { id: "send_opt", label: "●請求書送付先変更要否", type: "fixed_label", suffix: "\n・不要：DB上の送付先へ届く（他地点は継続の為）\n・不要：同住所で、同一商号で、事業を継続する。\n・必要：建物を解体する為、現送付先へは届かない。\n・必要：住所は変更なしだが、宛名を●●方と付記してほしい。" },
+                { id: "new_addr", label: "●変更先", type: "text" },
+                { id: "atena", label: "●宛名", type: "text" },
+                { id: "tel_after", label: "●解約後連絡先", type: "text" },
+                { id: "other_no", label: "●他申込番号", type: "select", options: ["無", "有"], suffix: "：有・無" },
+                { id: "other_no_val", label: "※有の場合、該当申込番号", type: "text" },
+                { id: "renzoku", label: "●同一申込書番号継続拠点", type: "select", options: ["無", "有"], suffix: "：有・無" },
+                { id: "renzoku_val", label: "※有の場合、該当地点番号", type: "text" },
+                { id: "penalty", label: "●違約金", type: "text", suffix: " 円\n※解約事務手数料+特別追加割引がある場合は案内" },
+                { id: "long", label: "●長期割OP説明", type: "select", options: ["案内済み", "付帯なし"], suffix: "：案内済み/付帯なし" },
+                { id: "last_bill", label: "●最終請求の時期・請求ずれ", type: "text", value: "案内ずみ" },
+                { id: "cvs", label: "●コンビニ払いの可能性", type: "text", value: "案内ずみ" },
+                { id: "death_sec", label: "《契約者（屋号/個人）死亡の場合》※法人は除外", type: "fixed_label" },
+                { id: "death_info", label: "死亡証明提出案内済み", type: "text", value: "地域創生本社へ郵送" },
+                { id: "death_mou", label: "申込書番号記載案内済み", type: "text", value: "案内済み" }
+            ]
+        },
+        gas: {
+            title: "【ガス廃止】",
+            fields: [
+                { id: "close_date", label: " ●閉栓日", type: "text" },
+                { id: "close_reason", label: " ●閉栓理由", type: "text" },
+                { id: "addr", label: " ●解約住所", type: "text" },
+                { id: "point", label: " ●拠点番号", type: "text", suffix: "：(解約する拠点番号)" },
+                { id: "time", label: " ●時間帯指定", type: "select", options: ["9時-12時", "13時-15時", "15時-17時"], suffix: "：(9時-12時/13時-15時/15時-17時)" },
+                { id: "meter", label: " ●メーターの位置・オートロック有無", type: "text" },
+                { id: "witness", label: " ●閉栓立会い有無", type: "text", suffix: "：(原則あり)" },
+                { id: "witness_type", label: " ●閉栓立会い者区分", type: "select", options: ["代表", "配偶者", "管理人", "家族", "その他"], suffix: "：（代表・配偶者・管理人・家族・その他）" },
+                { id: "witness_name", label: " ●閉栓立会い者名", type: "text" },
+                { id: "pre_call", label: " ●当日事前連絡有無", type: "text" },
+                { id: "pre_tel", label: " ●事前連絡先", type: "text", suffix: "： ※事前連絡不要でも必須" },
+                { id: "change_msg", label: " 下記変更が必要であれば", type: "fixed_label" },
+                { id: "after_send", label: " ●解約後請求書送付先", type: "text" },
+                { id: "atena", label: " ●宛名", type: "text" },
+                { id: "after_tel", label: " ●解約後の連絡先", type: "text" },
+                { id: "other_no", label: " ●他申込番号", type: "select", options: ["無", "有"], suffix: "：有・無" },
+                { id: "other_no_val", label: " ※有の場合、該当申込番号", type: "text" },
+                { id: "penalty", label: " ●違約金", type: "text", suffix: " 円\n ※解約事務手数料+特別追加割引がある場合は案内" },
+                { id: "last_bill", label: " ●最終請求の時期・請求ずれ", type: "text" },
+                { id: "cvs", label: " ●コンビニ払いの可能性", type: "text" },
+                { id: "nichigas", label: " ●閉栓はニチガスから直前に入る", type: "text" },
+                { id: "kaitai_yesno", label: " ●解体の有無", type: "text" },
+                { id: "kaitai_info", label: " 【閉栓+建物解体がある場合】", type: "fixed_label", suffix: "\n 建物を解体する場合、●●ガスで切り離し等の工事が必要になりますので、\n お手数ではございますが、●●様から、地域のガス会社へご連絡いただき、\n 建物の解体工事があることと、地境撤去 (じざかいてっきょ)をしてほしい旨、お伝えいただけますようにお願い致します。" },
+                { id: "death_sec", label: " 《契約者（屋号/個人）死亡の場合》※法人は除外", type: "fixed_label" },
+                { id: "death_msg", label: " ・死亡証明提出案内済み", type: "text", value: "地域創生本社へ郵送/FAX番号案内" },
+                { id: "death_mou", label: " 申込書番号記載案内済み", type: "text" }
+            ]
+        }
+    };
+
+    let currentTab = 'juden';
+
+    function renderForm(tab) {
+        currentTab = tab;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.innerText.includes(tab === 'denki' ? '電気' : (tab === 'gas' ? 'ガス' : (tab === 'juden' ? '受電' : (tab === 'kaden' ? '架電' : 'キャンセル'))))));
+        
+        // AIボタンの表示制御（受電・架電のみ）
+        document.getElementById('ai-section').style.display = configs[tab].ai ? 'block' : 'none';
+
+        const container = document.getElementById('form-content');
+        container.innerHTML = '';
+        
+        configs[tab].fields.forEach(f => {
+            if(f.type === 'fixed_label') return;
+            const div = document.createElement('div');
+            div.className = `form-group ${f.full ? 'full-width' : ''}`;
+            const label = document.createElement('label');
+            label.innerText = f.label.replace(/[〇○●・]/g, '').trim();
+            div.appendChild(label);
+            
+            let el;
+            if(f.type === 'select') {
+                el = document.createElement('select');
+                f.options.forEach(o => {
+                    const opt = document.createElement('option');
+                    opt.value = o; opt.innerText = o; el.appendChild(opt);
+                });
+            } else if(f.type === 'textarea') {
+                el = document.createElement('textarea');
+            } else {
+                el = document.createElement('input'); el.type = 'text';
+            }
+            el.id = f.id;
+            if(f.value) el.value = typeof f.value === 'function' ? f.value() : f.value;
+            el.oninput = updatePreview;
+            div.appendChild(el);
+            container.appendChild(div);
+        });
+        updatePreview();
+    }
+
+    function updatePreview() {
+        const conf = configs[currentTab];
+        let text = conf.title ? conf.title + "\n" : "";
+        
+        conf.fields.forEach(f => {
+            if(f.type === 'fixed_label') {
+                text += `\n${f.label}${f.suffix || ""}\n`;
+                return;
+            }
+            const el = document.getElementById(f.id);
+            if(!el) return;
+            const val = el.value || "";
+            const prefix = f.prefix || "";
+            const suffix = f.suffix || "";
+
+            if (f.label.startsWith('【')) {
+                text += `\n${f.label}\n${val}\n`;
+            } else if (currentTab === 'juden' || currentTab === 'kaden') {
+                if (f.type === 'select') { text += `${prefix}${val}${suffix}\n`; }
+                else { text += `${f.label}：${val}\n`; }
+            } else {
+                const labelText = f.label.includes('：') ? f.label : f.label + '：';
+                text += `${labelText}${prefix}${val}${suffix}\n`;
+            }
+        });
+        
+        if(currentTab === 'juden' || currentTab === 'kaden') {
+            text += "-----------------------------------------------------";
+        }
+        document.getElementById('output').innerText = text;
+    }
+
+    // AI要約実行関数
+    async function runAI() {
+        const contentArea = document.getElementById('content');
+        const ansArea = document.getElementById('ans') || document.getElementById('result');
+        
+        if (!contentArea.value) {
+            alert("要約する内容が入力されていません。");
+            return;
+        }
+
+        const btn = document.getElementById('ai-run-btn');
+        const loader = document.getElementById('ai-loading');
+        
+        btn.disabled = true;
+        loader.style.display = 'block';
+
+        const prompt = `あなたは優秀なコールセンターのオペレーターです。
+以下の「内容」と「回答（結果）」を、箇条書きで分かりやすく整理・要約してください。
+無駄な敬語は省き、事実関係を簡潔にまとめてください。
+
+【内容】: ${contentArea.value}
+【回答/結果】: ${ansArea ? ansArea.value : "未記入"}
+
+出力は必ず以下のJSON形式のみで返してください。他の説明は不要です。
+{"content": "要約された内容", "ans": "要約された回答または結果"}`;
+
+        try {
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${API_KEY}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: { responseMimeType: "application/json" }
+                })
+            });
+
+            const data = await response.json();
+            const resultText = data.candidates[0].content.parts[0].text;
+            const cleanJson = JSON.parse(resultText);
+
+            if (cleanJson.content) contentArea.value = cleanJson.content;
+            if (cleanJson.ans && ansArea) ansArea.value = cleanJson.ans;
+
+            updatePreview();
+        } catch (error) {
+            console.error(error);
+            alert("AIの実行中にエラーが発生しました。");
+        } finally {
+            btn.disabled = false;
+            loader.style.display = 'none';
+        }
+    }
+
+    function copyToClipboard() {
+        const text = document.getElementById('output').innerText;
+        navigator.clipboard.writeText(text).then(() => alert("コピーしました！"));
+    }
+
+    renderForm('juden');
+</script>
+</body>
+</html>
